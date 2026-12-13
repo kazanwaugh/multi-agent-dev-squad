@@ -1,0 +1,36 @@
+services:
+  squad:
+    build: .
+    ports:
+      - "127.0.0.1:8504:8504"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      SQUAD_WORKER_SOCKET: /run/squad/worker.sock
+    volumes:
+      - worker_socket:/run/squad:ro
+    depends_on:
+      worker:
+        condition: service_healthy
+  worker:
+    build: .
+    command: ["uvicorn", "src.worker:app", "--uds", "/run/squad/worker.sock"]
+    network_mode: none
+    read_only: true
+    init: true
+    tmpfs:
+      - /tmp:size=64m,nosuid,nodev,noexec
+    volumes:
+      - worker_socket:/run/squad
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/squad/worker.sock'); s.close()"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+volumes:
+  worker_socket:

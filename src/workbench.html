@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Squad Workbench</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1625;--surface:#142237;--line:#30445d;--text:#f0f5fb;--dim:#b1c2d7;--mint:#73e4c6;--warn:#ffbb9d}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif} main{width:min(1100px,94%);margin:40px auto 70px}
+h1{font-size:clamp(34px,6vw,58px);line-height:1;margin:8px 0 12px;letter-spacing:-.05em} h2{font-size:20px;margin:0 0 12px} p{line-height:1.55;color:var(--dim)}
+form,article,details{padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:12px} form{margin:24px 0}
+label{font-weight:600} textarea,select,button{font:inherit;padding:10px 13px;border:1px solid var(--line);border-radius:6px} textarea{display:block;width:100%;min-height:82px;background:var(--bg);margin:9px 0 16px;color:var(--text);resize:vertical} select{background:var(--bg)}
+.controls{display:flex;gap:15px;align-items:center;flex-wrap:wrap} button{background:var(--mint);color:#08241e;font-weight:700;cursor:pointer} button:disabled{opacity:.55;cursor:wait}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px} #spec{grid-column:1/-1} details{margin-bottom:10px} summary{cursor:pointer;font-weight:700} pre{padding:12px;background:var(--bg);border-radius:6px;max-height:390px;overflow:auto;margin:9px 0 16px;white-space:pre;line-height:1.55;font-size:14px} li{margin:6px 0} .key{color:#96b9fe} .str{color:#9be8bc}.status{display:block;margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;color:var(--mint);font-weight:700} .warn{color:var(--warn)}
+@media(max-width:750px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<h1>Squad Workbench</h1>
+<p>Follow a software request through specification, implementation, and independent testing.</p>
+<form id="form">
+<label for="request">Product request</label>
+<textarea id="request" required minlength="5" maxlength="1200">Build a thread-safe Token Bucket rate limiter with burst capacity and fractional refill.</textarea>
+<div class="controls">
+<label for="mode">Mode</label><select id="mode"><option value="offline">Offline demo</option><option value="live">OpenAI live</option></select>
+<label><input type="checkbox" id="bug"> Inject a first-pass bug</label>
+<button id="run" type="submit">Run squad</button>
+</div></form>
+<output class="status" id="status" aria-live="polite">Ready</output>
+<section class="grid">
+<article id="spec"><h2>Spec board</h2><div id="criteria">Requirements and acceptance criteria appear here.</div></article>
+<article><h2>Coder terminal</h2><div id="code"></div></article>
+<article><h2>QA test console</h2><div id="qa"></div></article>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const make = (tag, text) => {const item=document.createElement(tag); if(text!==undefined)item.textContent=text; return item;};
+function showStatus(text, warning=false) {
+  byId('status').textContent=text;
+  byId('status').classList.toggle('warn',warning);
+}
+function sourceBlock(text) {
+  const pre=make('pre');
+  const tokens=/(#[^\n]*|'[^'\n]*'|"[^"\n]*"|\b(?:def|class|import|from|return|if|for|with|assert|lambda|raise|not|in|True|False)\b)/g;
+  let previous=0;
+  for(const match of text.matchAll(tokens)){
+    pre.append(document.createTextNode(text.slice(previous,match.index)));
+    const span=make('span',match[0]); span.className=/^['"#]/.test(match[0])?'str':'key'; pre.append(span);
+    previous=match.index+match[0].length;
+  }
+  pre.append(document.createTextNode(text.slice(previous)));
+  return pre;
+}
+function addPanel(parent,title,body) {
+  const box=make('details'); box.open=true; box.append(make('summary',title),...body);
+  byId(parent).prepend(box);
+}
+function format(event){
+  const {type,artifact,iteration,stage}=event;
+  if(type==='error'){showStatus(event.message,true);return;}
+  if(type==='progress'){showStatus(stage+(iteration?' · Iteration '+iteration+' / 4':''));return;}
+  if(type==='spec'){
+    const list=make('ul');for(const item of artifact.requirements)list.append(make('li',item));
+    byId('criteria').replaceChildren(make('h3',artifact.feature_name),make('p',artifact.interfaces),list,make('p','Acceptance checks — '+artifact.test_cases.join(' · ')));
+  }
+  if(type==='code')addPanel('code','Iteration '+artifact.iteration+' · implementation and tests',
+    [make('p','solution.py'),sourceBlock(artifact.implementation_code),make('p','test_solution.py'),sourceBlock(artifact.test_code)]);
+  if(type==='qa'){
+    const labels={PASSED:'Converged · All tests passed',NEEDS_REVISION:'Needs revision',MAX_CYCLES_EXCEEDED:'Terminated · Maximum cycles reached'};
+    const status=labels[artifact.status];showStatus(status+' · Iteration '+iteration+' / 4',!artifact.tests_passed);
+    addPanel('qa','Iteration '+iteration+' · '+status,
+      [make('p',artifact.total_tests+' tests reported · '+artifact.failed_tests+' failed or errored'),
+       make('pre',artifact.execution_output),make('p',artifact.review_feedback.join(' '))]);
+  }
+}
+byId('form').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const button=byId('run');button.disabled=true;
+  byId('code').replaceChildren();byId('qa').replaceChildren();byId('criteria').textContent='Waiting for the spec.';
+  showStatus('Starting');
+  try{
+    const payload={request:byId('request').value,mode:byId('mode').value,inject_bug:byId('bug').checked};
+    const response=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!response.ok||!response.body)throw new Error();
+    const reader=response.body.getReader(), decoder=new TextDecoder();let pending='';
+    for(;;){
+      const {value,done}=await reader.read();
+      pending+=decoder.decode(value,{stream:!done});
+      const lines=pending.split('\n');pending=lines.pop();
+      for(const line of lines)if(line)format(JSON.parse(line));
+      if(done){if(pending)format(JSON.parse(pending));break;}
+    }
+  }catch{showStatus('The run stopped unexpectedly. Check the app and try again.',true);}
+  finally{button.disabled=false;}
+});
+</script>
+</body></html>

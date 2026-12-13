@@ -1,0 +1,15 @@
+Initial review excerpts, saved as text for comparison.
+
+Sandbox child before network/process isolation:
+    sys.path.insert(0, sys.argv[1])
+    import pytest
+
+    return pytest.main(["-q", "-rA", "--color=no", "--tb=short",
+                        "-p", "no:cacheprovider", "test_solution.py"])
+
+Initial caller passed the runner result directly to the reviewer:
+    passed = all(result.passed for result in results)
+
+At this stage pytest's ordinary exit semantics allowed a mix of passed and
+skipped tests to qualify as green. The container boundary and child syscall
+filter were added separately to avoid depending on subprocess hygiene alone.
